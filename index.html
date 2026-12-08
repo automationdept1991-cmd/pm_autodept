@@ -45,6 +45,10 @@ fetch('areas.json').then(r=>r.json()).then(data=>{areas=data;let options=areas.m
 .auth-card .btn{width:100%;margin-top:18px}.auth-card .btn.secondary{margin-top:10px}
 .auth-link{background:none;border:0;color:var(--green);font-weight:600;padding:0;margin-top:14px;font-size:12px}
 #authMsg{margin-top:14px;font-size:12px;min-height:16px;color:#c95c4e}#authMsg.ok{color:#278760}
+.auth-card h2{color:#0f172a!important}.auth-card p,.auth-card label{color:#475569!important}
+.auth-card input{background:#fff!important;color:#0f172a!important;border:1px solid #cbd5e1!important}
+.auth-card input::placeholder{color:#94a3b8!important}
+#logoutBtn{white-space:nowrap;flex-shrink:0}
 .auth-note{font-size:11px;color:#94a39c;margin-top:10px;line-height:1.6}
 </style><div id="authWrap"><div class="auth-card">
 <div class="brand"><span class="brand-icon">✓</span><span>RouteWalk<small>PM DASHBOARD</small></span></div>
@@ -64,7 +68,8 @@ fetch('areas.json').then(r=>r.json()).then(data=>{areas=data;let options=areas.m
 <div class="field hidden" id="codeField"><label>รหัสเชิญ (ขอจากผู้ดูแล)</label><input id="rgCode" autocomplete="off"></div>
 <button class="btn" type="submit">สร้างบัญชี</button>
 <button class="auth-link" type="button" data-go="vLogin">← กลับไปเข้าสู่ระบบ</button></form>
-<div id="authMsg"></div></div></div><script>
+<div id="authMsg"></div></div></div><script>window.WORKER_URL='https://routewalk-api.automationdept1991.workers.dev';</script>
+<script>
 const Auth=(()=>{
 const URLK='rw-worker-url',SES='rw-session';
 let base=(localStorage.getItem(URLK)||window.WORKER_URL||'').replace(/\/+$/,''),session=null,deleted=new Set(),known=new Set(),queue=Promise.resolve();
