@@ -78,7 +78,7 @@ const OUT_TO = ["สำรอง", "ส่งซ่อม", "เสีย"];
 const PDM_STATUSES = ["ใช้งาน", "สำรอง", "ส่งซ่อม", "เสีย"];
 const pdmDateOrNull = (v) => { if (v == null || v === "") return null; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) bad("รูปแบบวันที่ต้องเป็น YYYY-MM-DD"); return v; };
 const todayBkk = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
-const bad = (m, s = 400) => { const e = new Error(m); e.status = s; throw e; };
+const bad = (m, s = 400) => { const e = Object.assign(new Error(m), { status: s }); throw e; };
 const numOrNull = (v) => { if (v === "" || v == null) return null; const n = Number(v); if (!Number.isFinite(n)) bad("ตัวเลขไม่ถูกต้อง"); return n; };
 const dateOr = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? d : todayBkk());
 const textOr = (t, n = 200) => String(t || "").trim().slice(0, n) || null;
