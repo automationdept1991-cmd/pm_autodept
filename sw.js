@@ -1,6 +1,6 @@
 // RouteWalk service worker — เปลี่ยนเลขเวอร์ชันเมื่อต้องการบังคับให้เครื่องดึงไฟล์ใหม่
-const CACHE = 'routewalk-v2';
-const SHELL = ['./', './index.html', './areas.json', './equipment.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'routewalk-v3';
+const SHELL = ['./', './index.html', './areas.json', './equipment.html', './qrcode.js', './jsQR.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
