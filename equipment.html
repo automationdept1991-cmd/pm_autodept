@@ -66,10 +66,20 @@ code{background:var(--bg);padding:1px 6px;border-radius:6px}
 h4.sec{margin:20px 0 8px;font-size:13px;color:var(--mu);font-weight:600}
 #vid{width:100%;aspect-ratio:1/1;object-fit:cover;background:#000;border-radius:12px}
 #printArea{display:none}
-@media print{body>*:not(#printArea){display:none!important}body{background:#fff}#printArea{display:block}
-.labels{display:grid;grid-template-columns:repeat(auto-fill,var(--s));gap:2mm;padding:5mm}
-.label{width:var(--s);border:.2mm dashed #999;padding:1.5mm;text-align:center;break-inside:avoid;color:#000;font-family:system-ui,sans-serif}
-.label svg{width:100%;height:auto;display:block}.label b{display:block;font-size:9pt;word-break:break-all;line-height:1.2}.label small{font-size:6pt;color:#444}}
+.pv{display:flex;justify-content:center;margin:10px 0;padding:12px;background:#2a3350;border-radius:10px;overflow:auto}
+.pv .lbl{background:#fff;border:1px solid #888}
+.lbl{width:60mm;height:40mm;box-sizing:border-box;padding:2.5mm 3mm;display:flex;flex-direction:column;justify-content:space-between;color:#000;font-family:Arial,"Noto Sans Thai",Tahoma,sans-serif;overflow:hidden;flex:none}
+.lbl .top{display:flex;gap:2.5mm;align-items:center;flex:1;min-height:0}
+.lbl .qr{width:27mm;height:27mm;flex:none}.lbl .qr svg{width:100%;height:100%;display:block}
+.lbl table{border-collapse:collapse;font-size:7.5pt;line-height:1.3}
+.lbl th{text-align:left;font-weight:700;padding:0 1mm 0 0;white-space:nowrap;vertical-align:top}
+.lbl td{padding:0;word-break:break-all;vertical-align:top}.lbl td b{font-size:10.5pt;line-height:1.15}
+.lbl .desc{font-style:italic;font-size:7pt;line-height:1.2;max-height:7.5mm;overflow:hidden}
+@media print{
+body>*:not(#printArea){display:none!important}body{background:#fff}#printArea{display:block}
+.roll .lbl{break-after:page;page-break-after:always}.roll .lbl:last-child{break-after:auto;page-break-after:auto}
+.sheet{display:grid;grid-template-columns:repeat(3,60mm);justify-content:center}
+.sheet .lbl{outline:.2mm dashed #aaa;break-inside:avoid;page-break-inside:avoid}}
 </style>
 </head>
 <body>
@@ -96,6 +106,7 @@ h4.sec{margin:20px 0 8px;font-size:13px;color:var(--mu);font-weight:600}
 <div id="modal"><div id="mbox"><button id="mx" aria-label="ปิด">×</button><div id="mbody"></div></div></div>
 <div id="toast"></div>
 <div id="printArea"></div>
+<style id="pageStyle"></style>
 <script src="qrcode.js"></script>
 <script src="jsQR.js"></script>
 <script>
@@ -226,7 +237,7 @@ async function openDetail(id){
   <div class="hist"><b>ประวัติ</b>${evs.length?evs.map(v=>`<div>${fd(v.ts)} · <b>${esc(v.type)}</b>${v.zone_from!=null?` · จากโซน ${v.zone_from}`:''}${v.zone_to!=null?` · เข้าโซน ${v.zone_to}`:''}${v.amp!=null?` · ${v.amp} A`:''}<br><span>${esc(v.by_user||'')}${v.note?' · '+esc(v.note):''}</span></div>`).join(''):'<div class="muted">ยังไม่มีประวัติ</div>'}</div>`);
   $('#mbody').querySelector('.acts').onclick=e=>{
     const b=e.target.closest('button');if(!b)return;
-    if(b.dataset.qr){printLabels([d],40);return}
+    if(b.dataset.qr){openPrint(d);return}
     if(b.dataset.del){if(!confirm('ลบ '+d.serial+' และประวัติทั้งหมด?'))return;
       return run(b,async()=>{await api('DELETE','/api/devices?id='+id);closeM();toast('ลบแล้ว');await load()})}
     const a=acts[+b.dataset.a];
@@ -269,9 +280,11 @@ async function startCamera(){
   tick();
 }
 async function handleCode(raw){
-  const code=String(raw||'').trim();if(!code)throw new Error('ยังไม่ได้ใส่ serial');
+  let code=String(raw||'').trim();if(!code)throw new Error('ยังไม่ได้ใส่ serial');
   stopScan();
-  const m=(await api('GET','/api/lookup?code='+encodeURIComponent(code))).matches;
+  let kq='';const pm=/^([A-Za-z]+)\|(.+)$/.exec(code);
+  if(pm){kq=pm[1].toUpperCase();code=pm[2].trim()}
+  const m=(await api('GET','/api/lookup?code='+encodeURIComponent(code)+(kq?'&kind='+kq:''))).matches;
   if(m.length===1){await goTo(m[0]);return}
   if(m.length>1){
     modal(`<h3>พบ ${esc(code)} หลายชนิด</h3><p class="muted">เลือกชนิดที่ต้องการ</p><div class="acts">${m.map((x,i)=>`<button class="btn sm ghost" data-i="${i}">${KIND[x.kind].name} · ${x.status}</button>`).join('')}</div>`);
@@ -283,26 +296,49 @@ async function handleCode(raw){
 }
 async function goTo(x){closeM();kind=x.kind;sf='';q='';$('#q').value='';await load();openDetail(x.id)}
 
-/* ---------- พิมพ์ป้าย QR ---------- */
+/* ---------- พิมพ์ป้าย QR (60 × 40 มม.) ---------- */
+const DESC={PM:'POWER MODULE',LVDT:'AUTO SLICE (LVDT)',CCB:'POWER MODULE CONTROL CIRCUIT BOARD'};
+const LBL_KEY='rw-label';
+function lblCfg(){let c={};try{c=JSON.parse(localStorage.getItem(LBL_KEY)||'{}')}catch(e){}return{site:c.site!=null?c.site:'PULP',mode:c.mode||'roll',desc:c.desc||{}}}
 function qrSvg(text){
   const qr=qrcode(0,'Q');qr.addData(text);qr.make();
   const n=qr.getModuleCount(),m=2;let p='';
   for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(qr.isDark(r,c))p+=`M${c+m},${r+m}h1v1h-1z`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n+2*m} ${n+2*m}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${p}" fill="#000"/></svg>`;
 }
-function printLabels(list,size){
+// เนื้อหาใน QR = "ชนิด|serial" เช่น PM|PM-001 (ชนิดช่วยให้ serial ซ้ำกันข้ามชนิดไม่สับสน; สถานะ/โซนไม่ใส่เพราะเปลี่ยนได้ ให้ดึงสดจากระบบตอนสแกน)
+const qrText=(k,serial)=>k+'|'+serial;
+function labelHtml(d,cfg){
+  const k=d.kind||kind,rows=[];
+  if(cfg.site)rows.push(['SITE',esc(cfg.site)]);
+  rows.push(['TYPE',esc(KIND[k].name)],['SERIAL','<b>'+esc(d.serial)+'</b>'],['DATE',fd(today())]);
+  return `<div class="lbl"><div class="top"><div class="qr">${qrSvg(qrText(k,d.serial))}</div><table>${rows.map(r=>`<tr><th>${r[0]}</th><td>: ${r[1]}</td></tr>`).join('')}</table></div><div class="desc">${esc(cfg.descText!=null?cfg.descText:DESC[k])}</div></div>`;
+}
+function printLabels(list,cfg){
   if(!list.length){toast('ไม่มีรายการให้พิมพ์',1);return}
-  $('#printArea').innerHTML=`<div class="labels" style="--s:${size}mm">${list.map(d=>`<div class="label">${qrSvg(d.serial)}<b>${esc(d.serial)}</b><small>${KIND[d.kind||kind].name}</small></div>`).join('')}</div>`;
+  $('#pageStyle').textContent=cfg.mode==='roll'?'@page{size:60mm 40mm;margin:0}':'@page{size:A4;margin:6mm}';
+  $('#printArea').innerHTML=`<div class="${cfg.mode==='roll'?'roll':'sheet'}">${list.map(d=>labelHtml(d,cfg)).join('')}</div>`;
   closeM();setTimeout(()=>window.print(),150);
 }
 function visibleList(){return devs.filter(d=>(!sf||d.status===sf)&&(!q||d.serial.toLowerCase().includes(q)))}
-function openPrint(){
-  modal(`<h3>พิมพ์ป้าย QR · ${KIND[kind].name}</h3>
-  <p class="muted">QR แต่ละป้ายมีแค่ serial ของอุปกรณ์</p>
-  <label>พิมพ์ของ<select id="f_scope"><option value="all">ทุกตัวในแท็บนี้ (${devs.length})</option><option value="view">เฉพาะที่ค้นหา/กรองอยู่ (${visibleList().length})</option></select></label>
-  <label>ขนาดป้าย<select id="f_size"><option value="30">เล็ก 30 มม.</option><option value="40" selected>กลาง 40 มม.</option><option value="50">ใหญ่ 50 มม.</option></select></label>
-  <button class="btn" id="f_ok">สร้างและพิมพ์</button>`);
-  $('#f_ok').onclick=()=>printLabels($('#f_scope').value==='all'?devs:visibleList(),+$('#f_size').value);
+function openPrint(single){
+  const c=lblCfg(),K=KIND[kind];
+  modal(`<h3>พิมพ์ป้าย QR · ${K.name}</h3>
+  <div class="pv" id="pv"></div>
+  ${single?`<p class="muted">พิมพ์เฉพาะ <b>${esc(single.serial)}</b></p>`:`<label>พิมพ์ของ<select id="f_scope"><option value="all">ทุกตัวในแท็บนี้ (${devs.length})</option><option value="view">เฉพาะที่ค้นหา/กรองอยู่ (${visibleList().length})</option></select></label>`}
+  <label>รูปแบบการพิมพ์<select id="f_mode"><option value="roll">เครื่องพิมพ์ป้าย · 1 ป้าย/หน้า (60×40 มม.)</option><option value="sheet">กระดาษ A4 · หลายป้ายต่อแผ่น</option></select></label>
+  <div class="two"><label>SITE (ว่าง = ไม่แสดง)<input id="f_site" value="${esc(c.site)}" maxlength="20"></label>
+  <label>บรรทัดคำอธิบายล่างสุด<input id="f_desc" value="${esc(c.desc[kind]||DESC[kind])}" maxlength="60"></label></div>
+  <button class="btn" id="f_ok">พิมพ์</button>`);
+  $('#f_mode').value=c.mode;
+  const items=()=>single?[single]:($('#f_scope').value==='all'?devs:visibleList());
+  const read=()=>({site:$('#f_site').value.trim(),mode:$('#f_mode').value,descText:$('#f_desc').value.trim()});
+  const prev=()=>{const it=items()[0]||{kind,serial:'XX-000'};$('#pv').innerHTML=labelHtml(it,read());$('#f_ok').textContent='พิมพ์ '+items().length+' ป้าย'};
+  ['#f_site','#f_desc','#f_mode'].forEach(id=>$(id).oninput=prev);
+  if(!single)$('#f_scope').onchange=prev;
+  prev();
+  $('#f_ok').onclick=()=>{const cfg=read(),desc=c.desc;desc[kind]=cfg.descText;
+    localStorage.setItem(LBL_KEY,JSON.stringify({site:cfg.site,mode:cfg.mode,desc}));printLabels(items(),cfg)};
 }
 
 load();
