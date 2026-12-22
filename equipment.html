@@ -89,7 +89,7 @@ body>*:not(#printArea){display:none!important}body{background:#fff}#printArea{di
 </head>
 <body>
 <script>window.WORKER_URL='https://routewalk-api.automationdept1991.workers.dev';</script>
-<header><a href="index.html">← RouteWalk</a><h1>ข้อมูลอุปกรณ์</h1><span id="who"></span></header>
+<header><a href="index.html" onclick="if(window.parent!==window&&window.parent.go){window.parent.go('dashboard');return false}">← RouteWalk</a><h1>ข้อมูลอุปกรณ์</h1><span id="who"></span></header>
 <div class="tabs">
   <button class="tab on" data-k="PM">Power module</button>
   <button class="tab" data-k="LVDT">Auto slice (LVDT)</button>
