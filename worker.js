@@ -102,6 +102,7 @@ function ensureSchema(env) {
       env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_pdm_tag ON pdm_devices(tag COLLATE NOCASE)"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS spare_parts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, part_no TEXT DEFAULT '', qty INTEGER NOT NULL DEFAULT 0, unit TEXT DEFAULT '', location TEXT DEFAULT '', note TEXT DEFAULT '', photo TEXT DEFAULT '', created_at TEXT, updated_at TEXT)"),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_spare_name ON spare_parts(name COLLATE NOCASE)"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS eq_headers (kind TEXT PRIMARY KEY, photo TEXT DEFAULT '', updated_by TEXT, updated_at TEXT)"),
     ]).then(async () => {
       for (const sql of ["ALTER TABLE devices ADD COLUMN link_pm_id INTEGER", "ALTER TABLE devices ADD COLUMN link_pm_serial TEXT", "ALTER TABLE devices ADD COLUMN photo TEXT DEFAULT ''"]) {
         try { await env.DB.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
@@ -149,6 +150,23 @@ async function handleApi(req, env, url, user) {
     await ensureSchema(env);
     const p = url.pathname, m = req.method;
     const body = (m === "POST" || m === "PUT") ? await req.json().catch(() => bad("ข้อมูลที่ส่งมาไม่ถูกต้อง")) : {};
+
+    if (p === "/api/eq-headers" && m === "GET") {
+      const r = await env.DB.prepare("SELECT kind, photo FROM eq_headers").all();
+      const headers = {};
+      (r.results || []).forEach((x) => { if (x.photo) headers[x.kind] = x.photo; });
+      return json(env, { headers });
+    }
+
+    if (p === "/api/eq-header" && m === "PUT") {
+      if (user.r !== "admin") bad("เฉพาะผู้ดูแล (admin) เท่านั้นที่เปลี่ยนรูปประจำแท็บได้", 403);
+      const kind = body.kind;
+      if (!KINDS[kind] && kind !== "PDM" && kind !== "PART") bad("ชนิดอุปกรณ์ไม่ถูกต้อง");
+      const photo = textOr(body.photo, 3000000) || "";
+      await env.DB.prepare("INSERT INTO eq_headers (kind, photo, updated_by, updated_at) VALUES (?,?,?,?) ON CONFLICT(kind) DO UPDATE SET photo = excluded.photo, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
+        .bind(kind, photo, user.u, new Date().toISOString()).run();
+      return json(env, { ok: true });
+    }
 
     if (p === "/api/devices" && m === "GET") {
       const kind = url.searchParams.get("kind");
