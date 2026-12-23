@@ -357,14 +357,46 @@ function openSwap(z){
   const K=KIND[kind],occ=devs.find(d=>d.zone===z),spares=devs.filter(d=>d.status==='สำรอง');
   modal(`<h3>${K.name} · โซน ${z}</h3>
   <p>${occ?`ตัวปัจจุบัน: <b>${esc(occ.serial)}</b>${K.amp&&occ.amp!=null?` (${occ.amp} A)`:''}`:'โซนนี้ว่าง'}</p>
+  ${kind==='PM'&&occ?`<p>CCB ที่ติดตั้งในตัวนี้: <b>${occ.ccb_serial?esc(occ.ccb_serial):'— ยังไม่มี —'}</b></p><button class="btn ghost" id="f_ccb">${occ.ccb_serial?'เปลี่ยน CCB':'ติดตั้ง CCB'}</button>`:''}
   ${occ?`<label>ตัวที่ถอดออก ไปที่<select id="f_out"><option>ส่งซ่อม</option><option>สำรอง</option><option>เสีย</option></select></label>`:''}
-  <label>ตัวที่ใส่เข้า (จากสำรอง)<select id="f_in">${occ?'<option value="">— ไม่ใส่ (ถอดออกอย่างเดียว) —</option>':''}${spares.map(s=>`<option value="${s.id}">${esc(s.serial)}</option>`).join('')}</select></label>
+  <label>ตัวที่ใส่เข้า (จากสำรอง)<select id="f_in">${occ?'<option value="">— ไม่ใส่ (ถอดออกอย่างเดียว) —</option>':''}${spares.length?spares.map(s=>`<option value="${s.id}">${esc(s.serial)}</option>`).join(''):`<option value="" disabled>— ไม่มี ${K.name} สำรองให้เลือก —</option>`}</select></label>
+  ${!spares.length?`<p class="muted">ยังไม่มี ${K.name} เป็นอะไหล่สำรอง — เพิ่ม ${K.name} สถานะสำรองในรายการก่อน จึงจะเลือกติดตั้งแทนได้</p>`:''}
   ${K.amp?'<label>กระแสหลังติดตั้ง (A)<input id="f_amp" type="number" step="any" inputmode="decimal"></label>':''}
   ${dateNote()}<div id="merr"></div><button class="btn" id="f_ok">${occ?'ยืนยันการเปลี่ยน':'ติดตั้ง'}</button>`);
+  const ccbBtn=$('#f_ccb');if(ccbBtn)ccbBtn.onclick=()=>openCcbChange(occ);
   $('#f_ok').onclick=e=>run(e.target,async()=>{
     await api('POST','/api/swap',{kind,zone:z,in_id:$('#f_in').value||null,out_to:occ?$('#f_out').value:null,amp:K.amp?$('#f_amp').value:null,ts:$('#f_ts').value,note:$('#f_note').value});
     closeM();toast('บันทึกแล้ว');await load();
   });
+}
+function openCcbChange(pm){
+  modal(`<h3>เปลี่ยน CCB · ${esc(pm.serial)} (โซน ${pm.zone})</h3>
+  <p class="muted">กำลังโหลด CCB สำรอง...</p><div id="merr"></div>`);
+  (async()=>{
+    let ccbs=[];
+    try{ccbs=(await api('GET','/api/devices?kind=CCB')).devices}catch(e){const m=$('#merr');if(m)m.textContent=e.message;return}
+    const spares=ccbs.filter(c=>c.status==='สำรอง');
+    const attached=ccbs.find(c=>c.status==='ใช้งาน'&&c.link_pm_id===pm.id)||null;
+    const cur=attached?attached.serial:(pm.ccb_serial||'');
+    modal(`<h3>เปลี่ยน CCB · ${esc(pm.serial)} (โซน ${pm.zone})</h3>
+    <p>CCB ที่ติดตั้งปัจจุบัน: <b>${cur?esc(cur):'— ยังไม่มี —'}</b></p>
+    ${spares.length?`<label>CCB สำรองที่จะใส่ (เลือก serial)<select id="f_ccb_sel">${spares.map(c=>`<option value="${c.id}">${esc(c.serial)}</option>`).join('')}</select></label>`:'<p class="muted">ไม่มี CCB สำรองให้เลือก — ไปเพิ่ม CCB ในแท็บ Control board (สถานะสำรอง) ก่อน</p>'}
+    ${dateNote()}<div id="merr"></div>
+    ${spares.length?'<button class="btn" id="f_ccb_ok">ยืนยันเปลี่ยน CCB</button>':''}
+    ${attached?'<button class="btn ghost" id="f_ccb_out">ถอด CCB ออก (ไม่ใส่ตัวใหม่)</button>':''}`);
+    const okBtn=$('#f_ccb_ok');
+    if(okBtn)okBtn.onclick=e=>run(e.target,async()=>{
+      const ts=$('#f_ts').value,note=$('#f_note').value;
+      if(attached)await api('POST','/api/ccb-remove',{id:attached.id,ts,note});
+      await api('POST','/api/ccb-install',{id:+$('#f_ccb_sel').value,pm_id:pm.id,ts,note});
+      closeM();toast('เปลี่ยน CCB แล้ว');await load();
+    });
+    const outBtn=$('#f_ccb_out');
+    if(outBtn)outBtn.onclick=e=>run(e.target,async()=>{
+      await api('POST','/api/ccb-remove',{id:attached.id,ts:$('#f_ts').value,note:$('#f_note').value});
+      closeM();toast('ถอด CCB ออกแล้ว');await load();
+    });
+  })();
 }
 function openCcbInstall(d){
   modal(`<h3>ติดตั้ง ${esc(d.serial)} เข้า Power module</h3>
@@ -398,6 +430,7 @@ async function openDetail(id){
     if(d.status==='เสีย')acts.push(['รับเข้า','รับเข้าสำรอง']);
   }else{
     if(d.zone!=null)acts.push(['swap','เปลี่ยน / ถอดออก']);
+    if(kind==='PM'&&d.status==='ใช้งาน')acts.push(['ccbchange',d.ccb_serial?'เปลี่ยน CCB':'ติดตั้ง CCB']);
     if(d.status==='สำรอง')acts.push(['ส่งซ่อม','ส่งซ่อม'],['เสีย','ทิ้ง (เสีย)']);
     if(d.status==='ส่งซ่อม')acts.push(['กลับจากซ่อม','กลับจากซ่อม'],['เสีย','ทิ้ง (เสีย)']);
     if(d.status==='เสีย')acts.push(['รับเข้า','รับเข้าสำรอง']);
@@ -419,6 +452,7 @@ async function openDetail(id){
     const a=acts[+b.dataset.a];
     if(a[0]==='swap'){openSwap(d.zone);return}
     if(a[0]==='install'){openCcbInstall(d);return}
+    if(a[0]==='ccbchange'){openCcbChange(d);return}
     if(a[0]==='remove'){run(b,async()=>{await api('POST','/api/ccb-remove',{id,ts:$('#f_ts').value,note:$('#f_note').value});closeM();toast('ถอด CCB ออกแล้ว');await load()});return}
     run(b,async()=>{
       await api('POST','/api/events',{device_id:id,type:a[0],ts:$('#f_ts').value,amp:K.amp?$('#f_amp').value:null,note:$('#f_note').value});
