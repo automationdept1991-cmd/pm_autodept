@@ -69,7 +69,7 @@ body *{visibility:hidden}
 (function(){
 function eqSession(){try{return JSON.parse(localStorage.getItem('rw-session')||'null')}catch(e){return null}}
 function eqBase(){return (localStorage.getItem('rw-worker-url')||window.WORKER_URL||'').replace(/\/+$/,'')}
-const KIND={PM:{name:'Power module',zones:48,amp:true},LVDT:{name:'Auto slice (LVDT)',zones:29,amp:false},CCB:{name:'Control circuit board',zones:48,amp:false},PDM:{name:'PDM',zones:0,amp:false,pdm:true}};
+const KIND={PM:{name:'Power module',zones:48,amp:true},LVDT:{name:'Auto slice (LVDT)',zones:29,amp:false},CCB:{name:'Control circuit board',zones:0,amp:false,spareOnly:true},PDM:{name:'PDM',zones:0,amp:false,pdm:true}};
 const ST={'ใช้งาน':'ok','สำรอง':'info','ส่งซ่อม':'warn','เสีย':'bad'};
 const $=s=>{const r=document.getElementById('eqApp');return r?r.querySelector(s):document.querySelector(s)};
 const $$=s=>{const r=document.getElementById('eqApp');return r?r.querySelectorAll(s):document.querySelectorAll(s)};
@@ -123,17 +123,24 @@ function pdmListHtml(){
       <div>เปลี่ยนเข้า: ${fd(d.installed_date)} · เปลี่ยนออก: ${fd(d.removed_date)}</div>
     </div></div></article>`).join('');
 }
+function spareListHtml(){
+  const rows=devs.filter(d=>(!sf||d.status===sf)&&matchQ(d));
+  if(!rows.length)return '<div class="empty-msg">ยังไม่มีอะไหล่ CCB — กด “+ เพิ่ม” หรือ “นำเข้า”</div>';
+  return rows.map(d=>`<button class="row" data-id="${d.id}"><div><b>${esc(d.serial)}</b><span class="badge ${ST[d.status]||'info'}">${esc(d.status||'')}</span></div><small>อะไหล่สำรอง · รับเข้า ${fd(d.received)}${d.repair_sent?` · ส่งซ่อมล่าสุด ${fd(d.repair_sent)}`:''}${d.note?' · '+esc(d.note):''}</small></button>`).join('');
+}
 function render(){
   const K=KIND[kind];
   $$('.tab[data-k]').forEach(b=>b.classList.toggle('on',b.dataset.k===kind));
   $$('.seg button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
-  document.querySelector('.seg').style.display=K.pdm?'none':'';
-  const qEl=$('#q');qEl.placeholder=K.pdm?'ค้นหา Tag, ชื่อเครื่อง, พื้นที่, สเปก...':'ค้นหา serial';qEl.style.display=(K.pdm||view==='list')?'':'none';
+  document.querySelector('.seg').style.display=(K.pdm||K.spareOnly)?'none':'';
+  const qEl=$('#q');qEl.placeholder=K.pdm?'ค้นหา Tag, ชื่อเครื่อง, พื้นที่, สเปก...':(K.spareOnly?'ค้นหา serial (เช่น CCB-001)...':'ค้นหา serial');qEl.style.display=(K.pdm||K.spareOnly||view==='list')?'':'none';
   const cnt={};devs.forEach(d=>cnt[d.status]=(cnt[d.status]||0)+1);
   $('#chips').innerHTML=Object.keys(ST).map(s=>`<button class="chip ${sf===s?'on':''}" data-sf="${s}"><i class="dot ${ST[s]}"></i>${s}<b>${cnt[s]||0}</b></button>`).join('');
   let h='';
   if(K.pdm){
     h=pdmListHtml();
+  }else if(K.spareOnly){
+    h=spareListHtml();
   }else if(view==='zones'){
     h='<div class="grid">';
     for(let z=1;z<=K.zones;z++){
@@ -159,7 +166,20 @@ $('#bAdd').onclick=()=>isPdm()?openPdmForm():openAdd();$('#bImp').onclick=()=>is
 const ampField=()=>KIND[kind].amp?'<label>กระแส (A)<input id="f_amp" type="number" step="any" inputmode="decimal"></label>':'';
 const dateNote=()=>`<label>วันที่<input id="f_ts" type="date" value="${today()}"></label><label>หมายเหตุ<input id="f_note" maxlength="200"></label>`;
 
+function openAddSpare(pre){
+  modal(`<h3>เพิ่มอะไหล่ ${KIND[kind].name}</h3>
+  <p class="muted">บันทึกเป็นอะไหล่สำรองตาม Serial ไม่มีโซนติดตั้ง เช่น <code>CCB-001</code></p>
+  <label>Serial<input id="f_serial" autocomplete="off" placeholder="CCB-001" value="${esc(pre||'')}"></label>
+  <label>สถานะ<select id="f_status"><option>สำรอง</option><option>ส่งซ่อม</option><option>เสีย</option></select></label>
+  ${dateNote()}<div id="merr"></div><button class="btn" id="f_ok">บันทึก</button>`);
+  $('#f_ok').onclick=e=>run(e.target,async()=>{
+    const serial=$('#f_serial').value.trim();if(!serial)throw new Error('กรุณาใส่ Serial');
+    await api('POST','/api/devices',{kind,serial,zone:'',status:$('#f_status').value,amp:null,ts:$('#f_ts').value,note:$('#f_note').value});
+    closeM();toast('เพิ่มอะไหล่แล้ว');await load();
+  });
+}
 function openAdd(pre){
+  if(KIND[kind].spareOnly)return openAddSpare(pre);
   const K=KIND[kind];
   modal(`<h3>เพิ่ม ${K.name}</h3>
   <label>Serial<input id="f_serial" autocomplete="off" value="${esc(pre||'')}"></label>
@@ -171,7 +191,29 @@ function openAdd(pre){
     closeM();toast('เพิ่มแล้ว');await load();
   });
 }
+function openImportSpare(){
+  modal(`<h3>นำเข้าอะไหล่หลายรายการ</h3>
+  <p class="muted">1 บรรทัดต่อ 1 ตัว: <code>serial</code> หรือ <code>serial, สถานะ</code> (สถานะไม่ใส่ = สำรอง) · วางจาก Excel ได้ (สูงสุด 200 บรรทัด)</p>
+  <textarea id="f_bulk" rows="9" placeholder="CCB-001&#10;CCB-002, สำรอง&#10;CCB-003, ส่งซ่อม"></textarea>
+  <label>วันที่ที่ใช้บันทึก<input id="f_ts" type="date" value="${today()}"></label>
+  <div id="merr"></div><button class="btn" id="f_ok">นำเข้า</button>`);
+  $('#f_ok').onclick=e=>run(e.target,async()=>{
+    const lines=$('#f_bulk').value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,200);
+    if(!lines.length)throw new Error('ยังไม่ได้ใส่ข้อมูล');
+    const sts=['สำรอง','ส่งซ่อม','เสีย','ใช้งาน'];let okN=0;const errs=[];
+    for(const l of lines){
+      const p=l.split(/[,;\t]+/).map(s=>s.trim());
+      const serial=p[0],status=sts.includes(p[1])?p[1]:'สำรอง';
+      try{await api('POST','/api/devices',{kind,serial,zone:'',status,amp:null,ts:$('#f_ts').value});okN++}
+      catch(er){errs.push(serial+': '+er.message)}
+    }
+    await load();
+    if(errs.length)$('#merr').textContent='นำเข้าสำเร็จ '+okN+' รายการ · ไม่สำเร็จ '+errs.length+'\n'+errs.slice(0,12).join('\n');
+    else{closeM();toast('นำเข้าแล้ว '+okN+' รายการ')}
+  });
+}
 function openImport(){
+  if(KIND[kind].spareOnly)return openImportSpare();
   modal(`<h3>นำเข้าหลายรายการ</h3>
   <p class="muted">1 บรรทัดต่อ 1 ตัว: <code>serial</code> หรือ <code>serial, โซน, กระแส</code><br>ใส่โซน = ติดตั้งอยู่แล้ว · ไม่ใส่หรือใส่ - = ค่าว่าง/สำรอง · วางจาก Excel ได้ (สูงสุด 200 บรรทัด)</p>
   <textarea id="f_bulk" rows="9" placeholder="PM-001, 1, 12.5&#10;PM-002, 2, 11.9&#10;PM-050"></textarea>
@@ -328,19 +370,25 @@ async function openDetail(id){
   const d=devs.find(x=>x.id===id);if(!d)return;const K=KIND[kind];
   let evs=[];try{evs=(await api('GET','/api/events?device_id='+id)).events}catch(e){toast(e.message,1);return}
   const acts=[];
-  if(d.zone!=null)acts.push(['swap','เปลี่ยน / ถอดออก']);
-  if(d.status==='สำรอง')acts.push(['ส่งซ่อม','ส่งซ่อม'],['เสีย','ทิ้ง (เสีย)']);
-  if(d.status==='ส่งซ่อม')acts.push(['กลับจากซ่อม','กลับจากซ่อม'],['เสีย','ทิ้ง (เสีย)']);
-  if(d.status==='เสีย')acts.push(['รับเข้า','รับเข้าสำรอง']);
+  if(K.spareOnly){
+    if(d.status==='ใช้งาน'||d.status==='สำรอง')acts.push(['ส่งซ่อม','ส่งซ่อม'],['เสีย','ทิ้ง (เสีย)']);
+    if(d.status==='ส่งซ่อม')acts.push(['กลับจากซ่อม','กลับจากซ่อม'],['เสีย','ทิ้ง (เสีย)']);
+    if(d.status==='เสีย')acts.push(['รับเข้า','รับเข้าสำรอง']);
+  }else{
+    if(d.zone!=null)acts.push(['swap','เปลี่ยน / ถอดออก']);
+    if(d.status==='สำรอง')acts.push(['ส่งซ่อม','ส่งซ่อม'],['เสีย','ทิ้ง (เสีย)']);
+    if(d.status==='ส่งซ่อม')acts.push(['กลับจากซ่อม','กลับจากซ่อม'],['เสีย','ทิ้ง (เสีย)']);
+    if(d.status==='เสีย')acts.push(['รับเข้า','รับเข้าสำรอง']);
+  }
   if(K.amp)acts.push(['วัดค่า','บันทึกกระแส']);
   modal(`<h3>${esc(d.serial)}<span class="badge ${ST[d.status]}">${d.status}</span></h3>
-  <div class="kv"><span>ชนิด</span><b>${K.name}</b><span>โซน</span><b>${d.zone!=null?d.zone:'—'}</b>
+  <div class="kv"><span>ชนิด</span><b>${K.name}</b>${K.spareOnly?'':'<span>โซน</span><b>'+(d.zone!=null?d.zone:'—')+'</b>'}
   ${K.amp?`<span>กระแสล่าสุด</span><b>${d.amp!=null?d.amp+' A':'—'}</b>`:''}
   <span>รับเข้า</span><b>${fd(d.received)}</b><span>ส่งซ่อมล่าสุด</span><b>${fd(d.repair_sent)}</b>
-  <span>เปลี่ยนออกล่าสุด</span><b>${fd(d.removed)}</b><span>เปลี่ยนเข้าล่าสุด</span><b>${fd(d.installed)}</b></div>
+  ${K.spareOnly?'':'<span>เปลี่ยนออกล่าสุด</span><b>'+fd(d.removed)+'</b><span>เปลี่ยนเข้าล่าสุด</span><b>'+fd(d.installed)+'</b>'}</div>
   ${ampField()}${dateNote()}<div id="merr"></div>
   <div class="acts">${acts.map((a,i)=>`<button class="btn sm ghost" data-a="${i}">${a[1]}</button>`).join('')}<button class="btn sm ghost" data-qr="1">พิมพ์ QR</button>${(eqSession()||{}).role==='admin'?'<button class="btn sm danger" data-del="1">ลบ</button>':''}</div>
-  <div class="hist"><b>ประวัติ</b>${evs.length?evs.map(v=>`<div>${fd(v.ts)} · <b>${esc(v.type)}</b>${v.zone_from!=null?` · จากโซน ${v.zone_from}`:''}${v.zone_to!=null?` · เข้าโซน ${v.zone_to}`:''}${v.amp!=null?` · ${v.amp} A`:''}<br><span>${esc(v.by_user||'')}${v.note?' · '+esc(v.note):''}</span></div>`).join(''):'<div class="muted">ยังไม่มีประวัติ</div>'}</div>`);
+  <div class="hist"><b>ประวัติ</b>${evs.length?evs.map(v=>`<div>${fd(v.ts)} · <b>${esc(v.type)}</b>${(!K.spareOnly&&v.zone_from!=null)?` · จากโซน ${v.zone_from}`:''}${(!K.spareOnly&&v.zone_to!=null)?` · เข้าโซน ${v.zone_to}`:''}${v.amp!=null?` · ${v.amp} A`:''}<br><span>${esc(v.by_user||'')}${v.note?' · '+esc(v.note):''}</span></div>`).join(''):'<div class="muted">ยังไม่มีประวัติ</div>'}</div>`);
   $('#mbody').querySelector('.acts').onclick=e=>{
     const b=e.target.closest('button');if(!b)return;
     if(b.dataset.qr){openPrint(d);return}
