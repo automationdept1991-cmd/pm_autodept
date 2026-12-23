@@ -100,6 +100,8 @@ function ensureSchema(env) {
       env.DB.prepare("CREATE TABLE IF NOT EXISTS pdm_repairs (id INTEGER PRIMARY KEY AUTOINCREMENT, pdm_id INTEGER NOT NULL, repair_date TEXT NOT NULL, detail TEXT NOT NULL, by_user TEXT, created_at TEXT)"),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_pdm_repairs ON pdm_repairs(pdm_id)"),
       env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_pdm_tag ON pdm_devices(tag COLLATE NOCASE)"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS spare_parts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, part_no TEXT DEFAULT '', qty INTEGER NOT NULL DEFAULT 0, unit TEXT DEFAULT '', location TEXT DEFAULT '', note TEXT DEFAULT '', photo TEXT DEFAULT '', created_at TEXT, updated_at TEXT)"),
+      env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_spare_name ON spare_parts(name COLLATE NOCASE)"),
     ]).then(async () => {
       for (const sql of ["ALTER TABLE devices ADD COLUMN link_pm_id INTEGER", "ALTER TABLE devices ADD COLUMN link_pm_serial TEXT"]) {
         try { await env.DB.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
@@ -121,6 +123,10 @@ async function getDevice(env, id) {
 async function getPdm(env, id) {
   const d = await env.DB.prepare("SELECT * FROM pdm_devices WHERE id = ?").bind(Number(id)).first();
   return d || bad("ไม่พบข้อมูล PDM", 404);
+}
+async function getPart(env, id) {
+  const d = await env.DB.prepare("SELECT * FROM spare_parts WHERE id = ?").bind(Number(id) || 0).first();
+  return d || bad("ไม่พบอะไหล่นี้ในระบบ", 404);
 }
 
 const LIST_SQL = `SELECT d.id, d.kind, d.serial, d.status, d.zone, d.note, d.link_pm_id, d.link_pm_serial,
@@ -352,6 +358,40 @@ async function handleApi(req, env, url, user) {
       const repairDate = pdmDateOrNull(body.repair_date) || todayBkk();
       await env.DB.prepare("INSERT INTO pdm_repairs (pdm_id, repair_date, detail, by_user, created_at) VALUES (?,?,?,?,?)")
         .bind(d.id, repairDate, detail, user.u, new Date().toISOString()).run();
+      return json(env, { ok: true });
+    }
+
+    // ---- General spare parts (user-defined names) ----
+    if (p === "/api/spare-parts" && m === "GET") {
+      const r = await env.DB.prepare("SELECT id, name, part_no, qty, unit, location, note, photo, created_at, updated_at FROM spare_parts ORDER BY name COLLATE NOCASE, id").all();
+      return json(env, { parts: r.results });
+    }
+    if (p === "/api/spare-parts" && m === "POST") {
+      const name = textOr(body.name, 120) || bad("กรุณาใส่ชื่ออะไหล่");
+      let qty = 0;
+      if (body.qty !== undefined && body.qty !== "" && body.qty !== null) { const n = numOrNull(body.qty); if (n == null || !Number.isInteger(n) || n < 0) bad("จำนวนคงเหลือต้องเป็นเลขจำนวนเต็มตั้งแต่ 0 ขึ้นไป"); qty = n; }
+      const ts = todayBkk();
+      const r = await env.DB.prepare("INSERT INTO spare_parts (name, part_no, qty, unit, location, note, photo, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
+        .bind(name, textOr(body.part_no, 80) || "", qty, textOr(body.unit, 40) || "", textOr(body.location, 120) || "", textOr(body.note, 500) || "", textOr(body.photo, 3000000) || "", ts, ts).run();
+      return json(env, { ok: true, id: r.meta.last_row_id });
+    }
+    if (p === "/api/spare-parts" && m === "PUT") {
+      const d = await getPart(env, body.id);
+      const sets = [], vals = [];
+      if (body.name !== undefined) { const v = textOr(body.name, 120); if (!v) bad("กรุณาใส่ชื่ออะไหล่"); sets.push("name = ?"); vals.push(v); }
+      if (body.qty !== undefined) { const n = numOrNull(body.qty); if (n == null || !Number.isInteger(n) || n < 0) bad("จำนวนคงเหลือต้องเป็นเลขจำนวนเต็มตั้งแต่ 0 ขึ้นไป"); sets.push("qty = ?"); vals.push(n); }
+      for (const [f, mx] of [["part_no", 80], ["unit", 40], ["location", 120], ["note", 500], ["photo", 3000000]]) {
+        if (body[f] !== undefined) { sets.push(f + " = ?"); vals.push(textOr(body[f], mx) || ""); }
+      }
+      if (!sets.length) bad("ไม่มีข้อมูลที่จะบันทึก");
+      sets.push("updated_at = ?"); vals.push(todayBkk(), d.id);
+      await env.DB.prepare(`UPDATE spare_parts SET ${sets.join(", ")} WHERE id = ?`).bind(...vals).run();
+      return json(env, { ok: true });
+    }
+    if (p === "/api/spare-parts" && m === "DELETE") {
+      if (user.r !== "admin") bad("เฉพาะผู้ดูแล (admin) เท่านั้นที่ลบได้", 403);
+      const d = await getPart(env, Number(url.searchParams.get("id")));
+      await env.DB.prepare("DELETE FROM spare_parts WHERE id = ?").bind(d.id).run();
       return json(env, { ok: true });
     }
 
