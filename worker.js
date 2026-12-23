@@ -100,7 +100,11 @@ function ensureSchema(env) {
       env.DB.prepare("CREATE TABLE IF NOT EXISTS pdm_repairs (id INTEGER PRIMARY KEY AUTOINCREMENT, pdm_id INTEGER NOT NULL, repair_date TEXT NOT NULL, detail TEXT NOT NULL, by_user TEXT, created_at TEXT)"),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_pdm_repairs ON pdm_repairs(pdm_id)"),
       env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_pdm_tag ON pdm_devices(tag COLLATE NOCASE)"),
-    ]).catch((e) => { schemaReady = null; throw e; });
+    ]).then(async () => {
+      for (const sql of ["ALTER TABLE devices ADD COLUMN link_pm_id INTEGER", "ALTER TABLE devices ADD COLUMN link_pm_serial TEXT"]) {
+        try { await env.DB.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
+      }
+    }).catch((e) => { schemaReady = null; throw e; });
   }
   return schemaReady;
 }
@@ -119,12 +123,13 @@ async function getPdm(env, id) {
   return d || bad("ไม่พบข้อมูล PDM", 404);
 }
 
-const LIST_SQL = `SELECT d.id, d.kind, d.serial, d.status, d.zone, d.note,
+const LIST_SQL = `SELECT d.id, d.kind, d.serial, d.status, d.zone, d.note, d.link_pm_id, d.link_pm_serial,
   (SELECT amp FROM events e WHERE e.device_id = d.id AND e.amp IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS amp,
   (SELECT MAX(ts) FROM events e WHERE e.device_id = d.id AND e.type = 'รับเข้า') AS received,
   (SELECT MAX(ts) FROM events e WHERE e.device_id = d.id AND e.type = 'ส่งซ่อม') AS repair_sent,
   (SELECT MAX(ts) FROM events e WHERE e.device_id = d.id AND e.type = 'เปลี่ยนออก') AS removed,
-  (SELECT MAX(ts) FROM events e WHERE e.device_id = d.id AND e.type = 'เปลี่ยนเข้า') AS installed
+  (SELECT MAX(ts) FROM events e WHERE e.device_id = d.id AND e.type = 'เปลี่ยนเข้า') AS installed,
+  (SELECT serial FROM devices c WHERE c.kind = 'CCB' AND c.status = 'ใช้งาน' AND c.link_pm_id = d.id ORDER BY c.id DESC LIMIT 1) AS ccb_serial
   FROM devices d WHERE d.kind = ? ORDER BY d.serial`;
 
 const PDM_LIST_SQL = `SELECT d.*, (SELECT COUNT(*) FROM pdm_repairs r WHERE r.pdm_id = d.id) AS repair_count,
@@ -189,11 +194,13 @@ async function handleApi(req, env, url, user) {
     if (p === "/api/devices" && m === "DELETE") {
       if (user.r !== "admin") bad("เฉพาะผู้ดูแล (admin) เท่านั้นที่ลบได้", 403);
       const id = Number(url.searchParams.get("id"));
-      await getDevice(env, id);
-      await env.DB.batch([
+      const dev = await getDevice(env, id);
+      const delStmts = [
         env.DB.prepare("DELETE FROM events WHERE device_id = ?").bind(id),
         env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(id),
-      ]);
+      ];
+      if (dev.kind === "PM") delStmts.push(env.DB.prepare("UPDATE devices SET status = 'สำรอง', link_pm_id = NULL, link_pm_serial = NULL WHERE kind = 'CCB' AND link_pm_id = ?").bind(id));
+      await env.DB.batch(delStmts);
       return json(env, { ok: true });
     }
 
@@ -214,7 +221,9 @@ async function handleApi(req, env, url, user) {
       else if (type === "เสีย") { status = "เสีย"; zone = null; }
       else if (type === "วัดค่า") { if (d.kind !== "PM") bad("บันทึกกระแสได้เฉพาะ Power module"); amp = numOrNull(body.amp); if (amp == null) bad("กรุณาใส่ค่ากระแส"); }
       else bad("ชนิดรายการไม่ถูกต้อง");
-      await env.DB.batch([setStmt(env, d.id, status, zone), evStmt(env, d, type, d.zone, null, amp, ts, by, note)]);
+      const evStmts = [setStmt(env, d.id, status, zone), evStmt(env, d, type, d.zone, null, amp, ts, by, note)];
+      if (d.kind === "CCB" && type !== "วัดค่า") evStmts.push(env.DB.prepare("UPDATE devices SET link_pm_id = NULL, link_pm_serial = NULL WHERE id = ?").bind(d.id));
+      await env.DB.batch(evStmts);
       return json(env, { ok: true });
     }
 
@@ -236,6 +245,39 @@ async function handleApi(req, env, url, user) {
       if (occ) st.push(setStmt(env, occ.id, outTo, null), evStmt(env, occ, "เปลี่ยนออก", zone, null, null, ts, by, note));
       if (inD) st.push(setStmt(env, inD.id, "ใช้งาน", zone), evStmt(env, inD, "เปลี่ยนเข้า", null, zone, amp, ts, by, note));
       await env.DB.batch(st);
+      return json(env, { ok: true });
+    }
+
+    // ---- CCB <-> Power module link ----
+    if (p === "/api/ccb-install" && m === "POST") {
+      const ccb = await getDevice(env, body.id);
+      if (ccb.kind !== "CCB") bad("อุปกรณ์นี้ไม่ใช่ CCB (Control board)");
+      if (ccb.status !== "สำรอง") bad("CCB ที่จะติดตั้งต้องมีสถานะ สำรอง");
+      const pm = await getDevice(env, body.pm_id);
+      if (pm.kind !== "PM") bad("Power module ไม่ถูกต้อง");
+      if (pm.status !== "ใช้งาน") bad("Power module นี้ยังไม่ได้ติดตั้งในโซน");
+      const occ = await env.DB.prepare("SELECT serial FROM devices WHERE kind = 'CCB' AND status = 'ใช้งาน' AND link_pm_id = ?").bind(pm.id).first();
+      if (occ) bad("Power module นี้มี " + occ.serial + " ติดตั้งอยู่แล้ว", 409);
+      const ts = dateOr(body.ts);
+      const noteTx = textOr(body.note) || "ติดตั้งใน " + pm.serial + " (โซน " + pm.zone + ")";
+      await env.DB.batch([
+        env.DB.prepare("UPDATE devices SET status = 'ใช้งาน', link_pm_id = ?, link_pm_serial = ? WHERE id = ?").bind(pm.id, pm.serial, ccb.id),
+        evStmt(env, ccb, "เปลี่ยนเข้า", null, pm.zone, null, ts, user.u, noteTx),
+      ]);
+      return json(env, { ok: true });
+    }
+
+    if (p === "/api/ccb-remove" && m === "POST") {
+      const ccb = await getDevice(env, body.id);
+      if (ccb.kind !== "CCB") bad("อุปกรณ์นี้ไม่ใช่ CCB (Control board)");
+      if (ccb.status !== "ใช้งาน" || !ccb.link_pm_id) bad("CCB นี้ไม่ได้ติดตั้งใน Power module ใด");
+      const pm = await env.DB.prepare("SELECT serial, zone FROM devices WHERE id = ?").bind(ccb.link_pm_id).first();
+      const ts = dateOr(body.ts);
+      const noteTx = textOr(body.note) || "ถอดจาก " + (pm ? pm.serial : ccb.link_pm_serial);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE devices SET status = 'สำรอง', zone = NULL, link_pm_id = NULL, link_pm_serial = NULL WHERE id = ?").bind(ccb.id),
+        evStmt(env, ccb, "เปลี่ยนออก", pm ? pm.zone : null, null, null, ts, user.u, noteTx),
+      ]);
       return json(env, { ok: true });
     }
 
