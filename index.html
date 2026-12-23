@@ -126,7 +126,7 @@ function pdmListHtml(){
 function spareListHtml(){
   const rows=devs.filter(d=>(!sf||d.status===sf)&&matchQ(d));
   if(!rows.length)return '<div class="empty-msg">ยังไม่มีอะไหล่ CCB — กด “+ เพิ่ม” หรือ “นำเข้า”</div>';
-  return rows.map(d=>`<button class="row" data-id="${d.id}"><div><b>${esc(d.serial)}</b><span class="badge ${ST[d.status]||'info'}">${esc(d.status||'')}</span></div><small>อะไหล่สำรอง · รับเข้า ${fd(d.received)}${d.repair_sent?` · ส่งซ่อมล่าสุด ${fd(d.repair_sent)}`:''}${d.note?' · '+esc(d.note):''}</small></button>`).join('');
+  return rows.map(d=>`<button class="row" data-id="${d.id}"><div><b>${esc(d.serial)}</b><span class="badge ${ST[d.status]||'info'}">${esc(d.status||'')}</span></div><small>${d.status==='ใช้งาน'?(d.link_pm_serial?('ติดตั้งใน '+esc(d.link_pm_serial)):'ติดตั้งใช้งาน'):'อะไหล่สำรอง'} · รับเข้า ${fd(d.received)}${d.repair_sent?` · ส่งซ่อมล่าสุด ${fd(d.repair_sent)}`:''}${d.note?' · '+esc(d.note):''}</small></button>`).join('');
 }
 function render(){
   const K=KIND[kind];
@@ -145,14 +145,14 @@ function render(){
     h='<div class="grid">';
     for(let z=1;z<=K.zones;z++){
       const d=devs.find(x=>x.zone===z);
-      h+=`<button class="tile ${d?'occ':'empty'}" data-z="${z}"><em>โซน ${z}</em>${d?`<b>${esc(d.serial)}</b>${K.amp&&d.amp!=null?`<small>${d.amp} A</small>`:''}`:'<span>ว่าง</span>'}</button>`;
+      h+=`<button class="tile ${d?'occ':'empty'}" data-z="${z}"><em>โซน ${z}</em>${d?`<b>${esc(d.serial)}</b>${K.amp&&d.amp!=null?`<small>${d.amp} A</small>`:''}${d.ccb_serial?`<small style="color:#2563eb">CCB: ${esc(d.ccb_serial)}</small>`:''}`:'<span>ว่าง</span>'}</button>`;
     }
     h+='</div>';
     const sp=devs.filter(d=>d.status==='สำรอง');
     h+=`<h4 class="sec">อะไหล่สำรอง · ${sp.length} ตัว</h4>`+(sp.length?'<div class="grid">'+sp.map(d=>`<button class="tile spare" data-id="${d.id}"><em>สำรอง</em><b>${esc(d.serial)}</b>${K.amp&&d.amp!=null?`<small>${d.amp} A</small>`:''}</button>`).join('')+'</div>':'<div class="muted">ไม่มีอะไหล่สำรอง</div>');
   }else{
     const rows=devs.filter(d=>(!sf||d.status===sf)&&matchQ(d));
-    h=rows.length?rows.map(d=>`<button class="row" data-id="${d.id}"><div><b>${esc(d.serial)}</b><span class="badge ${ST[d.status]}">${d.status}</span>${d.zone!=null?`<span class="zone">โซน ${d.zone}</span>`:''}</div><small>รับเข้า ${fd(d.received)} · ส่งซ่อม ${fd(d.repair_sent)} · เปลี่ยนออก ${fd(d.removed)} · เปลี่ยนเข้า ${fd(d.installed)}${K.amp&&d.amp!=null?' · '+d.amp+' A':''}</small></button>`).join(''):'<div class="empty-msg">ยังไม่มีรายการ — กด “+ เพิ่ม” หรือ “นำเข้า”</div>';
+    h=rows.length?rows.map(d=>`<button class="row" data-id="${d.id}"><div><b>${esc(d.serial)}</b><span class="badge ${ST[d.status]}">${d.status}</span>${d.zone!=null?`<span class="zone">โซน ${d.zone}</span>`:''}</div><small>รับเข้า ${fd(d.received)} · ส่งซ่อม ${fd(d.repair_sent)} · เปลี่ยนออก ${fd(d.removed)} · เปลี่ยนเข้า ${fd(d.installed)}${K.amp&&d.amp!=null?' · '+d.amp+' A':''}${d.ccb_serial?' · CCB: '+esc(d.ccb_serial):''}</small></button>`).join(''):'<div class="empty-msg">ยังไม่มีรายการ — กด “+ เพิ่ม” หรือ “นำเข้า”</div>';
   }
   $('#content').innerHTML=h;
 }
@@ -366,11 +366,33 @@ function openSwap(z){
     closeM();toast('บันทึกแล้ว');await load();
   });
 }
+function openCcbInstall(d){
+  modal(`<h3>ติดตั้ง ${esc(d.serial)} เข้า Power module</h3>
+  <p class="muted">กำลังโหลดรายชื่อ Power module ที่ติดตั้งในโซน...</p><div id="merr"></div>`);
+  (async()=>{
+    let pms=[];
+    try{pms=(await api('GET','/api/devices?kind=PM')).devices.filter(x=>x.status==='ใช้งาน')}catch(e){const m=$('#merr');if(m)m.textContent=e.message;return}
+    if(!pms.length){
+      $('#mbody').innerHTML=`<h3>ติดตั้ง ${esc(d.serial)} เข้า Power module</h3><p class="muted">ไม่มี Power module ที่ติดตั้งในโซนขณะนี้ — ติดตั้ง PM ในโซนก่อน แล้วกลับมาติดตั้ง CCB นี้อีกครั้ง</p><div id="merr"></div>`;
+      return;
+    }
+    pms.sort((a,b)=>(a.zone||0)-(b.zone||0));
+    modal(`<h3>ติดตั้ง ${esc(d.serial)} เข้า Power module</h3>
+    <label>Power module (เลือกตัวที่จะเปลี่ยน CCB ใส่)<select id="f_pm">${pms.map(p=>`<option value="${p.id}">โซน ${p.zone} · ${esc(p.serial)}${p.ccb_serial?' · มี '+esc(p.ccb_serial)+' อยู่แล้ว':''}</option>`).join('')}</select></label>
+    ${dateNote()}<div id="merr"></div><button class="btn" id="f_ok">ยืนยันติดตั้ง</button>`);
+    $('#f_ok').onclick=e=>run(e.target,async()=>{
+      await api('POST','/api/ccb-install',{id:d.id,pm_id:+$('#f_pm').value,ts:$('#f_ts').value,note:$('#f_note').value});
+      closeM();toast('ติดตั้ง CCB แล้ว');await load();
+    });
+  })();
+}
 async function openDetail(id){
   const d=devs.find(x=>x.id===id);if(!d)return;const K=KIND[kind];
   let evs=[];try{evs=(await api('GET','/api/events?device_id='+id)).events}catch(e){toast(e.message,1);return}
   const acts=[];
   if(K.spareOnly){
+    if(d.status==='สำรอง')acts.push(['install','ติดตั้งเข้า Power module']);
+    if(d.status==='ใช้งาน')acts.push(['remove','ถอด CCB ออก']);
     if(d.status==='ใช้งาน'||d.status==='สำรอง')acts.push(['ส่งซ่อม','ส่งซ่อม'],['เสีย','ทิ้ง (เสีย)']);
     if(d.status==='ส่งซ่อม')acts.push(['กลับจากซ่อม','กลับจากซ่อม'],['เสีย','ทิ้ง (เสีย)']);
     if(d.status==='เสีย')acts.push(['รับเข้า','รับเข้าสำรอง']);
@@ -382,7 +404,7 @@ async function openDetail(id){
   }
   if(K.amp)acts.push(['วัดค่า','บันทึกกระแส']);
   modal(`<h3>${esc(d.serial)}<span class="badge ${ST[d.status]}">${d.status}</span></h3>
-  <div class="kv"><span>ชนิด</span><b>${K.name}</b>${K.spareOnly?'':'<span>โซน</span><b>'+(d.zone!=null?d.zone:'—')+'</b>'}
+  <div class="kv"><span>ชนิด</span><b>${K.name}</b>${K.spareOnly?'':'<span>โซน</span><b>'+(d.zone!=null?d.zone:'—')+'</b>'}${K.spareOnly?(d.link_pm_serial?'<span>ติดตั้งใน Power module</span><b>'+esc(d.link_pm_serial)+'</b>':'<span>ติดตั้งใน Power module</span><b>— (ยังไม่ติดตั้ง)</b>'):''}${kind==='PM'?'<span>CCB ที่ติดตั้ง</span><b>'+(d.ccb_serial?esc(d.ccb_serial):'—')+'</b>':''}
   ${K.amp?`<span>กระแสล่าสุด</span><b>${d.amp!=null?d.amp+' A':'—'}</b>`:''}
   <span>รับเข้า</span><b>${fd(d.received)}</b><span>ส่งซ่อมล่าสุด</span><b>${fd(d.repair_sent)}</b>
   ${K.spareOnly?'':'<span>เปลี่ยนออกล่าสุด</span><b>'+fd(d.removed)+'</b><span>เปลี่ยนเข้าล่าสุด</span><b>'+fd(d.installed)+'</b>'}</div>
@@ -396,6 +418,8 @@ async function openDetail(id){
       return run(b,async()=>{await api('DELETE','/api/devices?id='+id);closeM();toast('ลบแล้ว');await load()})}
     const a=acts[+b.dataset.a];
     if(a[0]==='swap'){openSwap(d.zone);return}
+    if(a[0]==='install'){openCcbInstall(d);return}
+    if(a[0]==='remove'){run(b,async()=>{await api('POST','/api/ccb-remove',{id,ts:$('#f_ts').value,note:$('#f_note').value});closeM();toast('ถอด CCB ออกแล้ว');await load()});return}
     run(b,async()=>{
       await api('POST','/api/events',{device_id:id,type:a[0],ts:$('#f_ts').value,amp:K.amp?$('#f_amp').value:null,note:$('#f_note').value});
       closeM();toast('บันทึกแล้ว');await load();
