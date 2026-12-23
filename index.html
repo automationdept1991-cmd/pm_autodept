@@ -173,7 +173,7 @@ function openAdd(pre){
 }
 function openImport(){
   modal(`<h3>นำเข้าหลายรายการ</h3>
-  <p class="muted">1 บรรทัดต่อ 1 ตัว: <code>serial</code> หรือ <code>serial, โซน, กระแส</code><br>ใส่โซน = ติดตั้งอยู่แล้ว · ไม่ใส่ = สำรอง · วางจาก Excel ได้ (สูงสุด 200 บรรทัด)</p>
+  <p class="muted">1 บรรทัดต่อ 1 ตัว: <code>serial</code> หรือ <code>serial, โซน, กระแส</code><br>ใส่โซน = ติดตั้งอยู่แล้ว · ไม่ใส่หรือใส่ - = ค่าว่าง/สำรอง · วางจาก Excel ได้ (สูงสุด 200 บรรทัด)</p>
   <textarea id="f_bulk" rows="9" placeholder="PM-001, 1, 12.5&#10;PM-002, 2, 11.9&#10;PM-050"></textarea>
   <label>วันที่ที่ใช้บันทึก<input id="f_ts" type="date" value="${today()}"></label>
   <div id="merr"></div><button class="btn" id="f_ok">นำเข้า</button>`);
@@ -183,7 +183,7 @@ function openImport(){
     let okN=0;const errs=[];
     for(const l of lines){
       const p=l.split(/[,\t]+/).map(s=>s.trim());
-      try{await api('POST','/api/devices',{kind,serial:p[0],zone:p[1]||'',amp:p[2]||'',ts:$('#f_ts').value});okN++}
+      const tok=v=>{v=String(v||'').trim();return ['-','–','—'].includes(v)?'':v};try{await api('POST','/api/devices',{kind,serial:p[0],zone:tok(p[1]),amp:tok(p[2]),ts:$('#f_ts').value});okN++}
       catch(er){errs.push(p[0]+': '+er.message)}
     }
     await load();
