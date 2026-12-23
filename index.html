@@ -359,11 +359,13 @@ function openSwap(z){
   <p>${occ?`ตัวปัจจุบัน: <b>${esc(occ.serial)}</b>${K.amp&&occ.amp!=null?` (${occ.amp} A)`:''}`:'โซนนี้ว่าง'}</p>
   ${kind==='PM'&&occ?`<p>CCB ที่ติดตั้งในตัวนี้: <b>${occ.ccb_serial?esc(occ.ccb_serial):'— ยังไม่มี —'}</b></p><button class="btn ghost" id="f_ccb">${occ.ccb_serial?'เปลี่ยน CCB':'ติดตั้ง CCB'}</button>`:''}
   ${occ?`<label>ตัวที่ถอดออก ไปที่<select id="f_out"><option>ส่งซ่อม</option><option>สำรอง</option><option>เสีย</option></select></label>`:''}
-  <label>ตัวที่ใส่เข้า (จากสำรอง)<select id="f_in">${occ?'<option value="">— ไม่ใส่ (ถอดออกอย่างเดียว) —</option>':''}${spares.length?spares.map(s=>`<option value="${s.id}">${esc(s.serial)}</option>`).join(''):`<option value="" disabled>— ไม่มี ${K.name} สำรองให้เลือก —</option>`}</select></label>
+  <label>ตัวที่ใส่เข้า (จากสำรอง)<select id="f_in">${occ?'<option value="">— ไม่ใส่ (ถอดออกอย่างเดียว) —</option>':''}${spares.length?spares.map(s=>`<option value="${s.id}" data-serial="${esc(s.serial)}">${esc(s.serial)}</option>`).join(''):`<option value="" disabled>— ไม่มี ${K.name} สำรองให้เลือก —</option>`}</select></label>
+  <button class="btn sm ghost" id="f_in_scan" type="button">สแกน QR เติม serial</button>
   ${!spares.length?`<p class="muted">ยังไม่มี ${K.name} เป็นอะไหล่สำรอง — เพิ่ม ${K.name} สถานะสำรองในรายการก่อน จึงจะเลือกติดตั้งแทนได้</p>`:''}
   ${K.amp?'<label>กระแสหลังติดตั้ง (A)<input id="f_amp" type="number" step="any" inputmode="decimal"></label>':''}
   ${dateNote()}<div id="merr"></div><button class="btn" id="f_ok">${occ?'ยืนยันการเปลี่ยน':'ติดตั้ง'}</button>`);
   const ccbBtn=$('#f_ccb');if(ccbBtn)ccbBtn.onclick=()=>openCcbChange(occ);
+  $('#f_in_scan').onclick=()=>openScanFill('f_in',kind,()=>openSwap(z));
   $('#f_ok').onclick=e=>run(e.target,async()=>{
     await api('POST','/api/swap',{kind,zone:z,in_id:$('#f_in').value||null,out_to:occ?$('#f_out').value:null,amp:K.amp?$('#f_amp').value:null,ts:$('#f_ts').value,note:$('#f_note').value});
     closeM();toast('บันทึกแล้ว');await load();
@@ -372,7 +374,7 @@ function openSwap(z){
 function openCcbChange(pm){
   modal(`<h3>เปลี่ยน CCB · ${esc(pm.serial)} (โซน ${pm.zone})</h3>
   <p class="muted">กำลังโหลด CCB สำรอง...</p><div id="merr"></div>`);
-  (async()=>{
+  return (async()=>{
     let ccbs=[];
     try{ccbs=(await api('GET','/api/devices?kind=CCB')).devices}catch(e){const m=$('#merr');if(m)m.textContent=e.message;return}
     const spares=ccbs.filter(c=>c.status==='สำรอง');
@@ -380,10 +382,11 @@ function openCcbChange(pm){
     const cur=attached?attached.serial:(pm.ccb_serial||'');
     modal(`<h3>เปลี่ยน CCB · ${esc(pm.serial)} (โซน ${pm.zone})</h3>
     <p>CCB ที่ติดตั้งปัจจุบัน: <b>${cur?esc(cur):'— ยังไม่มี —'}</b></p>
-    ${spares.length?`<label>CCB สำรองที่จะใส่ (เลือก serial)<select id="f_ccb_sel">${spares.map(c=>`<option value="${c.id}">${esc(c.serial)}</option>`).join('')}</select></label>`:'<p class="muted">ไม่มี CCB สำรองให้เลือก — ไปเพิ่ม CCB ในแท็บ Control board (สถานะสำรอง) ก่อน</p>'}
+    ${spares.length?`<label>CCB สำรองที่จะใส่ (เลือก serial)<select id="f_ccb_sel">${spares.map(c=>`<option value="${c.id}" data-serial="${esc(c.serial)}">${esc(c.serial)}</option>`).join('')}</select></label><button class="btn sm ghost" id="f_ccb_scan" type="button">สแกน QR เติม serial</button>`:'<p class="muted">ไม่มี CCB สำรองให้เลือก — ไปเพิ่ม CCB ในแท็บ Control board (สถานะสำรอง) ก่อน</p>'}
     ${dateNote()}<div id="merr"></div>
     ${spares.length?'<button class="btn" id="f_ccb_ok">ยืนยันเปลี่ยน CCB</button>':''}
     ${attached?'<button class="btn ghost" id="f_ccb_out">ถอด CCB ออก (ไม่ใส่ตัวใหม่)</button>':''}`);
+    const scBtn=$('#f_ccb_scan');if(scBtn)scBtn.onclick=()=>openScanFill('f_ccb_sel','CCB',()=>openCcbChange(pm));
     const okBtn=$('#f_ccb_ok');
     if(okBtn)okBtn.onclick=e=>run(e.target,async()=>{
       const ts=$('#f_ts').value,note=$('#f_note').value;
@@ -401,7 +404,7 @@ function openCcbChange(pm){
 function openCcbInstall(d){
   modal(`<h3>ติดตั้ง ${esc(d.serial)} เข้า Power module</h3>
   <p class="muted">กำลังโหลดรายชื่อ Power module ที่ติดตั้งในโซน...</p><div id="merr"></div>`);
-  (async()=>{
+  return (async()=>{
     let pms=[];
     try{pms=(await api('GET','/api/devices?kind=PM')).devices.filter(x=>x.status==='ใช้งาน')}catch(e){const m=$('#merr');if(m)m.textContent=e.message;return}
     if(!pms.length){
@@ -410,8 +413,10 @@ function openCcbInstall(d){
     }
     pms.sort((a,b)=>(a.zone||0)-(b.zone||0));
     modal(`<h3>ติดตั้ง ${esc(d.serial)} เข้า Power module</h3>
-    <label>Power module (เลือกตัวที่จะเปลี่ยน CCB ใส่)<select id="f_pm">${pms.map(p=>`<option value="${p.id}">โซน ${p.zone} · ${esc(p.serial)}${p.ccb_serial?' · มี '+esc(p.ccb_serial)+' อยู่แล้ว':''}</option>`).join('')}</select></label>
+    <label>Power module (เลือกตัวที่จะเปลี่ยน CCB ใส่)<select id="f_pm">${pms.map(p=>`<option value="${p.id}" data-serial="${esc(p.serial)}">โซน ${p.zone} · ${esc(p.serial)}${p.ccb_serial?' · มี '+esc(p.ccb_serial)+' อยู่แล้ว':''}</option>`).join('')}</select></label>
+    <button class="btn sm ghost" id="f_pm_scan" type="button">สแกน QR เติม serial</button>
     ${dateNote()}<div id="merr"></div><button class="btn" id="f_ok">ยืนยันติดตั้ง</button>`);
+    const scBtn=$('#f_pm_scan');if(scBtn)scBtn.onclick=()=>openScanFill('f_pm','PM',()=>openCcbInstall(d));
     $('#f_ok').onclick=e=>run(e.target,async()=>{
       await api('POST','/api/ccb-install',{id:d.id,pm_id:+$('#f_pm').value,ts:$('#f_ts').value,note:$('#f_note').value});
       closeM();toast('ติดตั้ง CCB แล้ว');await load();
@@ -464,13 +469,41 @@ async function openDetail(id){
 /* ---------- สแกน QR ---------- */
 let stream=null,scanT=0;
 function stopScan(){clearTimeout(scanT);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
-function openScan(){
+function parseQrCode(raw){
+  let code=String(raw||'').trim();
+  const um=/[?&#]eq=([^&\s#]+)/.exec(code);
+  if(um){try{code=decodeURIComponent(um[1])}catch(e){code=um[1]}}
+  let kq='';const pm=/^([A-Za-z]+)\|(.+)$/.exec(code);
+  if(pm){kq=pm[1].toUpperCase();code=pm[2].trim()}
+  return {kind:kq,serial:code};
+}
+let scanOnCode=handleCode;
+function openScan(onCode){
+  scanOnCode=onCode||handleCode;
   modal(`<h3>สแกน QR</h3><video id="vid" playsinline muted></video>
   <p class="muted" id="scanMsg">เล็งกล้องไปที่ QR บนอุปกรณ์</p>
   <label>หรือพิมพ์ Tag/serial เอง<input id="f_code" autocomplete="off"></label>
   <div id="merr"></div><button class="btn" id="f_ok">ค้นหา</button>`);
-  $('#f_ok').onclick=e=>run(e.target,()=>handleCode($('#f_code').value));
+  $('#f_ok').onclick=e=>run(e.target,()=>scanOnCode($('#f_code').value));
   startCamera();
+}
+async function scanFill(raw,ctx){
+  const p=parseQrCode(raw);
+  if(!p.serial)throw new Error('อ่าน QR ไม่ได้ ลองอีกครั้ง');
+  if(ctx.expectKind&&p.kind&&p.kind!==ctx.expectKind)throw new Error('QR นี้ไม่ใช่ '+ctx.expectKind+' — สแกนป้าย '+ctx.expectKind+' อีกครั้ง');
+  stopScan();
+  await ctx.reopen();
+  for(const id of['f_ts','f_note']){const el=document.getElementById(id);if(el&&ctx.snap[id]!=null)el.value=ctx.snap[id]}
+  const sel=document.getElementById(ctx.selectId);
+  const opt=sel?[...sel.options].find(o=>o.dataset.serial&&o.dataset.serial.toUpperCase()===p.serial.toUpperCase()):null;
+  if(!opt){toast('ไม่พบ '+p.serial+' ในรายการที่เลือกได้',1);return}
+  sel.value=opt.value;
+  toast('เลือก '+p.serial+' แล้ว');
+}
+function openScanFill(selectId,expectKind,reopen){
+  const snap={};
+  ['f_ts','f_note'].forEach(id=>{const el=document.getElementById(id);if(el)snap[id]=el.value});
+  openScan(raw=>scanFill(raw,{selectId,expectKind,reopen,snap}));
 }
 async function startCamera(){
   const msg=t=>{const m=$('#scanMsg');if(m)m.textContent=t};
@@ -485,17 +518,15 @@ async function startCamera(){
       const w=Math.min(640,v.videoWidth);c.width=w;c.height=Math.round(v.videoHeight*w/v.videoWidth);
       x.drawImage(v,0,0,c.width,c.height);
       const im=x.getImageData(0,0,c.width,c.height),r=jsQR(im.data,im.width,im.height,{inversionAttempts:'attemptBoth'});
-      if(r&&r.data){handleCode(r.data).catch(er=>{const m=$('#merr');if(m)m.textContent=er.message});return}
+      if(r&&r.data){scanOnCode(r.data).catch(er=>{const m=$('#merr');if(m)m.textContent=er.message});return}
     }
     scanT=setTimeout(tick,150);
   };
   tick();
 }
 async function handleCode(raw){
-  let code=String(raw||'').trim();if(!code)throw new Error('ยังไม่ได้ใส่ serial');
+  const p=parseQrCode(raw);let code=p.serial,kq=p.kind;if(!code)throw new Error('ยังไม่ได้ใส่ serial');
   stopScan();
-  let kq='';const pm=/^([A-Za-z]+)\|(.+)$/.exec(code);
-  if(pm){kq=pm[1].toUpperCase();code=pm[2].trim()}
   const m=(await api('GET','/api/lookup?code='+encodeURIComponent(code)+(kq?'&kind='+kq:''))).matches;
   if(m.length===1){await goTo(m[0]);return}
   if(m.length>1){
@@ -518,8 +549,8 @@ function qrSvg(text){
   for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(qr.isDark(r,c))p+=`M${c+m},${r+m}h1v1h-1z`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n+2*m} ${n+2*m}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${p}" fill="#000"/></svg>`;
 }
-// เนื้อหาใน QR = "ชนิด|serial" เช่น PM|PM-001 (ชนิดช่วยให้ serial ซ้ำกันข้ามชนิดไม่สับสน; สถานะ/โซนไม่ใส่เพราะเปลี่ยนได้ ให้ดึงสดจากระบบตอนสแกน)
-const qrText=(k,serial)=>k+'|'+serial;
+// เนื้อหาใน QR = ลิงก์เปิดอุปกรณ์โดยตรง ?eq=ชนิด|serial (สแกนด้วยกล้องนอกแอปก็เปิดมาที่อุปกรณ์ถูกตัว; ป้ายเก่าแบบชนิด|serial สแกนในแอปได้เหมือนเดิม; สถานะ/โซนไม่ใส่เพราะเปลี่ยนได้ ให้ดึงสดจากระบบตอนสแกน)
+const qrText=(k,serial)=>location.href.split(/[?#]/)[0]+'?eq='+encodeURIComponent(k+'|'+serial);
 function labelHtml(d,cfg){
   const k=d.kind||kind,rows=[];
   if(cfg.site)rows.push(['SITE',esc(cfg.site)]);
@@ -556,6 +587,14 @@ function openPrint(single){
 }
 
 window.__eqShow=()=>{const _s=eqSession();if(_s)$('#who').textContent=_s.name||_s.username||'';load()};
+(function(){
+  let deep='';try{deep=new URLSearchParams(location.search).get('eq')||''}catch(e){}
+  if(!deep){const m=/[#&]eq=([^&#]+)/.exec(location.hash||'');if(m){try{deep=decodeURIComponent(m[1])}catch(e){deep=m[1]}}}
+  if(deep&&eqSession()){
+    try{history.replaceState(null,'',location.pathname)}catch(e){}
+    setTimeout(()=>{if(window.go)window.go('equipment');handleCode(deep).catch(()=>{})},500);
+  }
+})();
 })();</script>
 </div></div></section></div></main></div><div id="toast" class="toast"></div><script>
 let areas=[], records=[]; const $=id=>document.getElementById(id); const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
