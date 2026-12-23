@@ -103,7 +103,7 @@ function ensureSchema(env) {
       env.DB.prepare("CREATE TABLE IF NOT EXISTS spare_parts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, part_no TEXT DEFAULT '', qty INTEGER NOT NULL DEFAULT 0, unit TEXT DEFAULT '', location TEXT DEFAULT '', note TEXT DEFAULT '', photo TEXT DEFAULT '', created_at TEXT, updated_at TEXT)"),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_spare_name ON spare_parts(name COLLATE NOCASE)"),
     ]).then(async () => {
-      for (const sql of ["ALTER TABLE devices ADD COLUMN link_pm_id INTEGER", "ALTER TABLE devices ADD COLUMN link_pm_serial TEXT"]) {
+      for (const sql of ["ALTER TABLE devices ADD COLUMN link_pm_id INTEGER", "ALTER TABLE devices ADD COLUMN link_pm_serial TEXT", "ALTER TABLE devices ADD COLUMN photo TEXT DEFAULT ''"]) {
         try { await env.DB.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
       }
     }).catch((e) => { schemaReady = null; throw e; });
@@ -129,7 +129,7 @@ async function getPart(env, id) {
   return d || bad("ไม่พบอะไหล่นี้ในระบบ", 404);
 }
 
-const LIST_SQL = `SELECT d.id, d.kind, d.serial, d.status, d.zone, d.note, d.link_pm_id, d.link_pm_serial,
+const LIST_SQL = `SELECT d.id, d.kind, d.serial, d.status, d.zone, d.note, d.link_pm_id, d.link_pm_serial, d.photo,
   (SELECT amp FROM events e WHERE e.device_id = d.id AND e.amp IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS amp,
   (SELECT MAX(ts) FROM events e WHERE e.device_id = d.id AND e.type = 'รับเข้า') AS received,
   (SELECT MAX(ts) FROM events e WHERE e.device_id = d.id AND e.type = 'ส่งซ่อม') AS repair_sent,
@@ -179,14 +179,15 @@ async function handleApi(req, env, url, user) {
       const zone = zoneOf(kind, body.zone);
       const status = zone ? "ใช้งาน" : OUT_TO.includes(body.status) ? body.status : "สำรอง";
       const ts = dateOr(body.ts), amp = kind === "PM" ? numOrNull(body.amp) : null, note = textOr(body.note);
+      const photo = textOr(body.photo, 3000000) || "";
       if (zone) {
         const occ = await env.DB.prepare("SELECT serial FROM devices WHERE kind = ? AND zone = ?").bind(kind, zone).first();
         if (occ) bad("โซน " + zone + " มี " + occ.serial + " ติดตั้งอยู่แล้ว", 409);
       }
       let r;
       try {
-        r = await env.DB.prepare("INSERT INTO devices (kind, serial, status, zone, note, created_by, created_at) VALUES (?,?,?,?,?,?,?)")
-          .bind(kind, serial, status, zone, note, user.u, new Date().toISOString()).run();
+        r = await env.DB.prepare("INSERT INTO devices (kind, serial, status, zone, note, photo, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)")
+          .bind(kind, serial, status, zone, note, photo, user.u, new Date().toISOString()).run();
       } catch (e) {
         if (/UNIQUE/i.test(String(e.message))) bad("serial นี้มีอยู่แล้วในระบบ", 409);
         throw e;
@@ -195,6 +196,13 @@ async function handleApi(req, env, url, user) {
       const type = zone ? "เปลี่ยนเข้า" : status === "สำรอง" ? "รับเข้า" : status;
       await evStmt(env, d, type, null, zone, amp, ts, user.u, note).run();
       return json(env, { ok: true, id: d.id });
+    }
+
+    if (p === "/api/devices" && m === "PUT") {
+      const d = await getDevice(env, Number(body.id));
+      const photo = textOr(body.photo, 3000000) || "";
+      await env.DB.prepare("UPDATE devices SET photo = ? WHERE id = ?").bind(photo, d.id).run();
+      return json(env, { ok: true });
     }
 
     if (p === "/api/devices" && m === "DELETE") {
